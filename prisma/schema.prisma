@@ -1,0 +1,663 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================
+// USER & AUTHENTICATION
+// ============================================
+
+enum UserRole {
+  BUYER
+  SHOWROOM
+  ADMIN
+  INVESTOR
+}
+
+enum KYCStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+model User {
+  id            String    @id @default(uuid())
+  email         String    @unique
+  name          String
+  phone         String?
+  avatar        String?
+  role          UserRole
+  googleId      String?   @unique
+  
+  // Profile fields
+  dateOfBirth   DateTime?
+  nik           String?   @unique
+  address       String?
+  occupation    String?
+  
+  // Auth
+  password      String?   // for non-OAuth users
+  emailVerified Boolean   @default(false)
+  isActive      Boolean   @default(true)
+  
+  // Timestamps
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  lastLoginAt   DateTime?
+  
+  // Relations
+  showroom              Showroom?
+  creditApplications    CreditApplication[]
+  biCheckings           BIChecking[]
+  notifications         Notification[]
+  investorKYC           InvestorKYC?
+  wallet                Wallet?
+  nftTokens             NFTToken[]
+  sentTransactions      TokenTransaction[] @relation("TransactionFrom")
+  receivedTransactions  TokenTransaction[] @relation("TransactionTo")
+  dividendPayments      DividendPayment[]
+  
+  @@index([email])
+  @@index([role])
+  @@index([googleId])
+  @@map("users")
+}
+
+// ============================================
+// SHOWROOM & CARS
+// ============================================
+
+enum ShowroomStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  SUSPENDED
+}
+
+model Showroom {
+  id              String          @id @default(uuid())
+  userId          String          @unique
+  user            User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  // Showroom Info
+  name            String
+  address         String
+  city            String
+  province        String
+  postalCode      String?
+  phone           String
+  email           String
+  
+  // Documents
+  siupNumber      String?
+  npwpNumber      String?
+  siupDocumentUrl String?
+  npwpDocumentUrl String?
+  photoUrls       String[]        @default([])
+  
+  // Status
+  status          ShowroomStatus  @default(PENDING)
+  verifiedAt      DateTime?
+  rejectionReason String?
+  
+  // Timestamps
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+  
+  // Relations
+  cars            Car[]
+  creditApplications CreditApplication[]
+  tokenizations   Tokenization[]
+  
+  @@index([userId])
+  @@index([status])
+  @@map("showrooms")
+}
+
+enum CarStatus {
+  AVAILABLE
+  BOOKED
+  SOLD
+}
+
+model Car {
+  id              String    @id @default(uuid())
+  showroomId      String
+  showroom        Showroom  @relation(fields: [showroomId], references: [id], onDelete: Cascade)
+  
+  // Car Info
+  brand           String
+  model           String
+  year            Int
+  price           Float
+  category        String?   // Coupe, Truk, Sedan, Hatchback, SUV, Convertible, Wagon, Minivan
+  
+  // Location
+  location        String
+  city            String?
+  
+  // Specs
+  transmission    String
+  fuel            String
+  mileage         Int
+  color           String
+  engine          String
+  description     String    @db.Text
+  
+  // Media
+  images          String[]  @default([])
+  mainImage       String
+  
+  // Status
+  status          CarStatus @default(AVAILABLE)
+  isSpotlight     Boolean   @default(false)
+  
+  // Timestamps
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  soldAt          DateTime?
+  
+  // Relations
+  creditApplications CreditApplication[]
+  
+  @@index([showroomId])
+  @@index([brand])
+  @@index([status])
+  @@index([category])
+  @@index([isSpotlight])
+  @@map("cars")
+}
+
+// ============================================
+// CREDIT APPLICATION & BI CHECKING
+// ============================================
+
+enum ApplicationStatus {
+  PENDING
+  BI_CHECKING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+enum BICheckingStatus {
+  PENDING
+  CLEAR
+  BLOCKED
+}
+
+model CreditApplication {
+  id              String            @id @default(uuid())
+  buyerId         String
+  buyer           User              @relation(fields: [buyerId], references: [id], onDelete: Cascade)
+  carId           String
+  car             Car               @relation(fields: [carId], references: [id], onDelete: Cascade)
+  showroomId      String
+  showroom        Showroom          @relation(fields: [showroomId], references: [id], onDelete: Cascade)
+  
+  // Application Details
+  loanAmount      Float
+  downPayment     Float
+  tenor           Int               // in months
+  monthlyPayment  Float
+  interestRate    Float             @default(5.5)
+  
+  // Status
+  status          ApplicationStatus @default(PENDING)
+  rejectionReason String?
+  
+  // Timestamps
+  submittedAt     DateTime          @default(now())
+  reviewedAt      DateTime?
+  approvedAt      DateTime?
+  rejectedAt      DateTime?
+  
+  // Relations
+  biChecking      BIChecking?
+  
+  @@index([buyerId])
+  @@index([carId])
+  @@index([showroomId])
+  @@index([status])
+  @@map("credit_applications")
+}
+
+model BIChecking {
+  id                  String            @id @default(uuid())
+  applicationId       String            @unique
+  application         CreditApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  buyerId             String
+  buyer               User              @relation(fields: [buyerId], references: [id], onDelete: Cascade)
+  
+  // KTP Info
+  ktpNumber           String
+  ktpDocumentUrl      String
+  ktpName             String?
+  ktpAddress          String?
+  
+  // BI Checking Result
+  status              BICheckingStatus  @default(PENDING)
+  checkResult         String?           @db.Text
+  reviewNotes         String?           @db.Text
+  
+  // Reviewer
+  reviewedBy          String?
+  
+  // Timestamps
+  submittedAt         DateTime          @default(now())
+  reviewedAt          DateTime?
+  
+  @@index([buyerId])
+  @@index([status])
+  @@map("bi_checkings")
+}
+
+// ============================================
+// TOKENIZATION & NFT
+// ============================================
+
+enum TokenizationType {
+  CATEGORY
+  TOTAL_ASSETS
+}
+
+enum TokenizationStatus {
+  PENDING
+  APPROVED
+  ACTIVE
+  CLOSED
+}
+
+enum DividendSchedule {
+  MONTHLY
+  QUARTERLY
+  ANNUAL
+}
+
+model Tokenization {
+  id                    String              @id @default(uuid())
+  showroomId            String
+  showroom              Showroom            @relation(fields: [showroomId], references: [id], onDelete: Cascade)
+  
+  // Tokenization Info
+  tokenizationType      TokenizationType
+  category              String?             // For category type
+  totalAssetValue       Float
+  tokenSupply           Int
+  tokenPrice            Float
+  tokensSold            Int                 @default(0)
+  
+  // Blockchain
+  smartContractAddress  String?
+  chainId               Int?                @default(137) // Polygon
+  
+  // Dividend Settings
+  dividendSchedule      DividendSchedule
+  minimumHoldingPeriod  Int                 // in days
+  
+  // Status
+  status                TokenizationStatus  @default(PENDING)
+  
+  // Financial
+  totalDividendPaid     Float               @default(0)
+  averageROI            Float               @default(0)
+  
+  // Media & Description
+  image                 String
+  description           String              @db.Text
+  
+  // Dates
+  lastDividendDate      DateTime?
+  nextDividendDate      DateTime?
+  
+  // Timestamps
+  createdAt             DateTime            @default(now())
+  updatedAt             DateTime            @updatedAt
+  approvedAt            DateTime?
+  closedAt              DateTime?
+  
+  // Relations
+  nftTokens             NFTToken[]
+  dividends             Dividend[]
+  transactions          TokenTransaction[]
+  
+  @@index([showroomId])
+  @@index([status])
+  @@index([tokenizationType])
+  @@map("tokenizations")
+}
+
+model NFTToken {
+  id                    String            @id @default(uuid())
+  tokenizationId        String
+  tokenization          Tokenization      @relation(fields: [tokenizationId], references: [id], onDelete: Cascade)
+  
+  // Token Info
+  tokenId               Int
+  currentOwnerId        String
+  currentOwner          User              @relation(fields: [currentOwnerId], references: [id])
+  
+  // Metadata
+  ipfsMetadataUrl       String
+  ipfsImageUrl          String?
+  
+  // Price Info
+  purchasePrice         Float
+  lastPrice             Float
+  
+  // Sale Info
+  isForSale             Boolean           @default(false)
+  salePrice             Float?
+  
+  // Dividend
+  totalDividendReceived Float             @default(0)
+  
+  // Timestamps
+  mintedAt              DateTime          @default(now())
+  updatedAt             DateTime          @updatedAt
+  
+  // Relations
+  transactions          TokenTransaction[]
+  dividendPayments      DividendPayment[]
+  
+  @@unique([tokenizationId, tokenId])
+  @@index([tokenizationId])
+  @@index([currentOwnerId])
+  @@index([isForSale])
+  @@map("nft_tokens")
+}
+
+enum TransactionType {
+  MINT
+  PRIMARY_SALE
+  SECONDARY_SALE
+  TRANSFER
+  DIVIDEND
+}
+
+enum TransactionStatus {
+  PENDING
+  COMPLETED
+  FAILED
+}
+
+model TokenTransaction {
+  id                  String            @id @default(uuid())
+  tokenizationId      String
+  tokenization        Tokenization      @relation(fields: [tokenizationId], references: [id], onDelete: Cascade)
+  nftTokenId          String
+  nftToken            NFTToken          @relation(fields: [nftTokenId], references: [id], onDelete: Cascade)
+  
+  // Transaction Info
+  tokenId             Int
+  transactionType     TransactionType
+  
+  // Parties
+  fromUserId          String?
+  fromUser            User?             @relation("TransactionFrom", fields: [fromUserId], references: [id])
+  toUserId            String
+  toUser              User              @relation("TransactionTo", fields: [toUserId], references: [id])
+  
+  // Financial
+  price               Float?
+  amount              Float?
+  
+  // Blockchain
+  blockchainTxHash    String
+  chainId             Int               @default(137)
+  
+  // Status
+  status              TransactionStatus @default(PENDING)
+  
+  // Timestamps
+  createdAt           DateTime          @default(now())
+  completedAt         DateTime?
+  
+  @@index([tokenizationId])
+  @@index([nftTokenId])
+  @@index([fromUserId])
+  @@index([toUserId])
+  @@index([transactionType])
+  @@map("token_transactions")
+}
+
+// ============================================
+// DIVIDENDS
+// ============================================
+
+enum DividendPaymentStatus {
+  CALCULATED
+  DISTRIBUTED
+  COMPLETED
+}
+
+model Dividend {
+  id                  String                @id @default(uuid())
+  tokenizationId      String
+  tokenization        Tokenization          @relation(fields: [tokenizationId], references: [id], onDelete: Cascade)
+  
+  // Period
+  periodStartDate     DateTime
+  periodEndDate       DateTime
+  
+  // Amounts
+  totalDividendAmount Float
+  dividendPerToken    Float
+  
+  // Status
+  paymentStatus       DividendPaymentStatus @default(CALCULATED)
+  
+  // Timestamps
+  createdAt           DateTime              @default(now())
+  distributedAt       DateTime?
+  completedAt         DateTime?
+  
+  // Relations
+  payments            DividendPayment[]
+  
+  @@index([tokenizationId])
+  @@index([paymentStatus])
+  @@map("dividends")
+}
+
+enum PaymentMethod {
+  CRYPTO
+  BANK_TRANSFER
+}
+
+enum PaymentStatus {
+  PENDING
+  COMPLETED
+  FAILED
+}
+
+model DividendPayment {
+  id                String        @id @default(uuid())
+  dividendId        String
+  dividend          Dividend      @relation(fields: [dividendId], references: [id], onDelete: Cascade)
+  investorId        String
+  investor          User          @relation(fields: [investorId], references: [id])
+  nftTokenId        String
+  nftToken          NFTToken      @relation(fields: [nftTokenId], references: [id])
+  
+  // Payment Info
+  amount            Float
+  paymentMethod     PaymentMethod
+  paymentProofUrl   String?
+  bankAccountName   String?
+  bankAccountNumber String?
+  walletAddress     String?
+  cryptoTxHash      String?
+  
+  // Status
+  status            PaymentStatus @default(PENDING)
+  
+  // Timestamps
+  createdAt         DateTime      @default(now())
+  paidAt            DateTime?
+  
+  @@index([dividendId])
+  @@index([investorId])
+  @@index([nftTokenId])
+  @@map("dividend_payments")
+}
+
+// ============================================
+// INVESTOR KYC
+// ============================================
+
+model InvestorKYC {
+  id                  String      @id @default(uuid())
+  userId              String      @unique
+  user                User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  // Identity
+  fullName            String
+  idCardNumber        String      @unique
+  idCardUrl           String
+  selfieUrl           String
+  
+  // Address
+  address             String
+  city                String
+  province            String
+  postalCode          String
+  
+  // Financial
+  occupation          String
+  monthlyIncome       Float
+  sourceOfFunds       String
+  
+  // Tax
+  taxIdNumber         String?
+  taxIdUrl            String?
+  
+  // Status
+  status              KYCStatus   @default(PENDING)
+  reviewNotes         String?
+  
+  // Reviewer
+  reviewedBy          String?
+  
+  // Timestamps
+  submittedAt         DateTime    @default(now())
+  reviewedAt          DateTime?
+  
+  @@index([userId])
+  @@index([status])
+  @@map("investor_kyc")
+}
+
+// ============================================
+// WALLET
+// ============================================
+
+enum WalletProvider {
+  METAMASK
+  WALLETCONNECT
+  COINBASE
+}
+
+model Wallet {
+  id              String          @id @default(uuid())
+  userId          String          @unique
+  user            User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  // Wallet Info
+  address         String          @unique
+  provider        WalletProvider
+  chainId         Int             @default(137)
+  
+  // Verification
+  isVerified      Boolean         @default(false)
+  verifiedAt      DateTime?
+  
+  // Timestamps
+  connectedAt     DateTime        @default(now())
+  lastUsedAt      DateTime        @updatedAt
+  
+  @@index([userId])
+  @@index([address])
+  @@map("wallets")
+}
+
+// ============================================
+// NOTIFICATIONS
+// ============================================
+
+enum NotificationType {
+  CREDIT_APPLICATION
+  BI_CHECKING
+  TOKENIZATION
+  DIVIDEND
+  NFT_PURCHASE
+  SYSTEM
+}
+
+model Notification {
+  id          String            @id @default(uuid())
+  userId      String
+  user        User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  // Notification Info
+  type        NotificationType
+  title       String
+  message     String            @db.Text
+  data        Json?             // Additional data
+  
+  // Status
+  isRead      Boolean           @default(false)
+  readAt      DateTime?
+  
+  // Timestamps
+  createdAt   DateTime          @default(now())
+  
+  @@index([userId])
+  @@index([isRead])
+  @@index([type])
+  @@map("notifications")
+}
+
+// ============================================
+// SYSTEM LOGS
+// ============================================
+
+enum LogLevel {
+  INFO
+  WARNING
+  ERROR
+  CRITICAL
+}
+
+model SystemLog {
+  id          String    @id @default(uuid())
+  
+  // Log Info
+  level       LogLevel
+  service     String
+  action      String
+  message     String    @db.Text
+  data        Json?
+  
+  // User Context
+  userId      String?
+  userRole    UserRole?
+  ipAddress   String?
+  userAgent   String?
+  
+  // Timestamps
+  createdAt   DateTime  @default(now())
+  
+  @@index([level])
+  @@index([service])
+  @@index([userId])
+  @@index([createdAt])
+  @@map("system_logs")
+}
